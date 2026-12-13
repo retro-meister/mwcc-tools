@@ -2,6 +2,32 @@
   "original": "build/compilers/GC/1.2.5n/mwcceppc.exe",
   "sha1": "ef0480e9b4a42398bda3e412794c6628e26e1bf7",
   "size": 1651200,
+  "oracle": {
+    "producer": "c",
+    "template": "src/backend/Coloring.c",
+    "extra": [
+      "src/oracle/Hooks125.c"
+    ],
+    "globals": [
+      "_temporary_objects",
+      "_data_00581b80",
+      "_data_00582468"
+    ],
+    "hooks": [
+      "_Coloring_AllocateRegisters",
+      "_Coloring_SimplifyGraph",
+      "_Coloring_SelectColors",
+      "_StackFrameEABI_FinalizeLayout",
+      "_schedule_block",
+      "_select_ready_coloring_node",
+      "_PCode_AppendInstruction",
+      "_can_inline",
+      "_inline_call_expression",
+      "_generate_inline_statements",
+      "_inline_statement"
+    ],
+    "units": []
+  },
   "matching": [
     "src/backend/BE_elf.c",
     "src/backend/BE_symbol.c",
