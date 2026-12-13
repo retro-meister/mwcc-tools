@@ -88,6 +88,8 @@ static void operand13(const PCodeOperand *operand, unsigned char *out)
         out[0] = 3;
     } else if (kind == 6) {
         out[0] = 4;
+    } else if (kind == 10) {
+        out[0] = 6;
     }
 }
 
@@ -121,7 +123,6 @@ static PCodeInstruction *line_instructions[LINE_SLOTS];
 static SInt32 line_numbers[LINE_SLOTS];
 static int line_entries;
 static int line_tracking;
-static SInt32 line_now = -1;
 
 static unsigned int line_lookup(PCodeInstruction *instruction)
 {
@@ -139,41 +140,29 @@ static int instruction_line(PCodeInstruction *instruction)
     return line_instructions[slot] != NULL ? (int)line_numbers[slot] : -1;
 }
 
-extern void set_block_line_and_execution_weight__retail(SInt32 value, unsigned int initial_value,
-                                                        unsigned int set_flag);
 extern PCodeInstruction *PCode_AppendInstruction__retail(PCodeBlock *block, PCodeInstruction *instruction);
-extern void COptimizer_Optimize__retail(Object *function);
-
-void set_block_line_and_execution_weight(SInt32 value, unsigned int initial_value, unsigned int set_flag)
-{
-    if (!line_tracking) {
-        memset(line_instructions, 0, sizeof(line_instructions));
-        line_entries = 0;
-        line_tracking = 1;
-    }
-    line_now = value;
-    set_block_line_and_execution_weight__retail(value, initial_value, set_flag);
-}
+extern Statement *gCurrentStatement;
 
 PCodeInstruction *PCode_AppendInstruction(PCodeBlock *block, PCodeInstruction *instruction)
 {
     unsigned int slot;
 
-    if (line_tracking && line_entries < LINE_SLOTS / 4 * 3) {
-        slot = line_lookup(instruction);
-        if (line_instructions[slot] == NULL) {
-            line_instructions[slot] = instruction;
-            line_numbers[slot] = line_now;
-            line_entries++;
+    if (gCurrentStatement != NULL) {
+        if (!line_tracking) {
+            memset(line_instructions, 0, sizeof(line_instructions));
+            line_entries = 0;
+            line_tracking = 1;
+        }
+        if (line_entries < LINE_SLOTS / 4 * 3) {
+            slot = line_lookup(instruction);
+            if (line_instructions[slot] == NULL) {
+                line_instructions[slot] = instruction;
+                line_numbers[slot] = gCurrentStatement->sourceoffset;
+                line_entries++;
+            }
         }
     }
     return PCode_AppendInstruction__retail(block, instruction);
-}
-
-void COptimizer_Optimize(Object *function)
-{
-    line_tracking = 0;
-    COptimizer_Optimize__retail(function);
 }
 
 static void print_instruction(const char *prefix, PCodeInstruction *instruction)

@@ -18,9 +18,7 @@
       "_StackFrameEABI_FinalizeLayout",
       "_schedule_block",
       "_select_ready_coloring_node",
-      "_set_block_line_and_execution_weight",
-      "_PCode_AppendInstruction",
-      "_COptimizer_Optimize"
+      "_PCode_AppendInstruction"
     ],
     "units": []
   }

@@ -81,7 +81,10 @@ impl Version {
     }
 
     pub fn has_oracle(self) -> bool {
-        matches!(self, Self::Gc13 | Self::Gc132 | Self::Gc26 | Self::Gc27)
+        matches!(
+            self,
+            Self::Gc125 | Self::Gc125n | Self::Gc13 | Self::Gc132 | Self::Gc26 | Self::Gc27
+        )
     }
 }
 
@@ -149,7 +152,7 @@ pub fn opcode_names(version: Version) -> &'static BTreeMap<i32, String> {
     });
     match version {
         Version::Wii10Rc1 => &WII,
-        _ if version.has_oracle() => &NEW,
+        Version::Gc13 | Version::Gc132 | Version::Gc26 | Version::Gc27 => &NEW,
         _ => &OLD,
     }
 }
@@ -175,6 +178,8 @@ pub fn function_at(version: Version, address: u32) -> Option<&'static str> {
         functions.sort();
         functions
     }
+    static GC125: LazyLock<Vec<Function>> =
+        LazyLock::new(|| table(include_str!("../../../config/GC_1_2_5/symbols.txt")));
     static GC13: LazyLock<Vec<Function>> =
         LazyLock::new(|| table(include_str!("../../../config/GC_1_3/symbols.txt")));
     static GC132: LazyLock<Vec<Function>> =
@@ -186,6 +191,7 @@ pub fn function_at(version: Version, address: u32) -> Option<&'static str> {
     static WII_RC1: LazyLock<Vec<Function>> =
         LazyLock::new(|| table(include_str!("../../../gc2/research/Wii_1_0RC1/symbols.txt")));
     let functions = &match version {
+        Version::Gc125 | Version::Gc125n => &*GC125,
         Version::Gc13 => &*GC13,
         Version::Gc132 => &*GC132,
         Version::Gc26 => &*GC26,
