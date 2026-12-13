@@ -8,6 +8,8 @@
 #include "compiler/common.h"
 #include "compiler/CInline.h"
 #include "compiler/CFunc.h"
+#include "compiler/CodeGen.h"
+#include "compiler/CMangler.h"
 #include "compiler/enode.h"
 #include "compiler/objects.h"
 #include "compiler/scopes.h"
@@ -38,12 +40,19 @@ static const char *object_name(Object *object)
 
 static const char *link_name(Object *object)
 {
+    HashNameNode *name;
+
     while (object != NULL && object->datatype == DALIAS)
         object = object->u.alias.object;
     if (object == NULL)
         return "?";
-    if ((object->datatype == DFUNC || object->datatype == DVFUNC) && object->u.func.linkname != NULL)
-        return object->u.func.linkname->name;
+    if (object->datatype == DFUNC || object->datatype == DVFUNC) {
+        name = object->u.func.linkname;
+        if (name == NULL)
+            name = CMangler_GetLinkName(object);
+        if (name != NULL)
+            return name->name;
+    }
     return object_name(object);
 }
 
@@ -217,9 +226,12 @@ extern short gInitialObjectGPRLast;
 extern short gInitialObjectFPRLast;
 extern short gInitialObjectVRLast;
 
+static void origins_reset(void);
+
 void Coloring_AllocateRegisters(Object *function)
 {
     line_tracking = 0;
+    origins_reset();
     snapshot_as("ra", "before", function);
     Coloring_AllocateRegisters__retail(function);
     snapshot_as("ra", "after", function);
@@ -422,6 +434,230 @@ CColoringNode *select_ready_coloring_node(CColoringNode *list, UInt16 cycle)
     picked = select_ready_coloring_node__retail(list, cycle);
     OracleTrace_Printf(" pick=%08x\n", picked != NULL ? (unsigned int)picked->obj : 0);
     return picked;
+}
+
+extern SInt16 data_00582468;
+extern Boolean can_inline__retail(ENode *node);
+extern ENode *inline_call_expression__retail(ENode *expr);
+extern Statement *generate_inline_statements__retail(Object *function, Statement *tail, CInlineInfo *args,
+                                                     ENode *result, CLabel *returnLabel, Object *returnObject,
+                                                     UInt8 appendStatement);
+extern Statement *inline_statement__retail(Statement *statement);
+
+static const char *callee_name(Object *function)
+{
+    static char buffer[512];
+    const char *parts[16];
+    const char *text;
+    NameSpace *nspace;
+    int count;
+    int length;
+
+    if (function != NULL && function->datatype == DALIAS)
+        function = function->u.alias.object;
+    if (function == NULL || function->name == NULL)
+        return "?";
+    count = 0;
+    for (nspace = function->nspace; nspace != NULL && count < 16; nspace = nspace->parent)
+        if (nspace->name != NULL)
+            parts[count++] = nspace->name->name;
+    length = 0;
+    while (count-- > 0) {
+        for (text = parts[count]; *text != 0 && length < (int)sizeof(buffer) - 3; text++)
+            buffer[length++] = *text;
+        buffer[length++] = ':';
+        buffer[length++] = ':';
+    }
+    for (text = function->name->name; *text != 0 && length < (int)sizeof(buffer) - 1; text++)
+        buffer[length++] = *text;
+    buffer[length] = 0;
+    return buffer;
+}
+
+#define ORIGIN_SIZE 0x10000
+typedef struct Origin {
+    ENode *funcref;
+    int parent;
+    const char *link;
+} Origin;
+static Origin origins[ORIGIN_SIZE];
+static int origins_used;
+
+static void origins_reset(void)
+{
+    memset(origins, 0, sizeof(origins));
+    origins_used = 0;
+}
+
+static int origin_find(ENode *funcref)
+{
+    unsigned int slot = ((unsigned int)funcref >> 2) & (ORIGIN_SIZE - 1);
+    int tries;
+
+    for (tries = 0; tries < ORIGIN_SIZE && origins[slot].funcref != NULL; tries++) {
+        if (origins[slot].funcref == funcref)
+            return (int)slot;
+        slot = (slot + 1) & (ORIGIN_SIZE - 1);
+    }
+    return -1;
+}
+
+static void origin_add(ENode *funcref, int parent, const char *link)
+{
+    unsigned int slot = ((unsigned int)funcref >> 2) & (ORIGIN_SIZE - 1);
+
+    if (origins_used >= ORIGIN_SIZE / 4 * 3)
+        return;
+    while (origins[slot].funcref != NULL && origins[slot].funcref != funcref)
+        slot = (slot + 1) & (ORIGIN_SIZE - 1);
+    if (origins[slot].funcref == NULL)
+        origins_used++;
+    origins[slot].funcref = funcref;
+    origins[slot].parent = parent;
+    origins[slot].link = link;
+}
+
+static void origin_walk(ENode *expr, int parent, const char *link, int level)
+{
+    ENodeList *arg;
+
+    if (expr == NULL || level > 200)
+        return;
+    switch (expr->type) {
+        case EPOSTINC: case EPOSTDEC: case EPREINC: case EPREDEC: case EINDIRECT: case EMONMIN: case EBINNOT:
+        case ELOGNOT: case EFORCELOAD: case ETYPCON: case EBITFIELD:
+            origin_walk(expr->data.monadic, parent, link, level + 1);
+            return;
+        case EMUL: case EMULV: case EDIV: case EMODULO: case EADDV: case ESUBV: case EADD: case ESUB: case ESHL:
+        case ESHR: case ELESS: case EGREATER: case ELESSEQU: case EGREATEREQU: case EEQU: case ENOTEQU: case EAND:
+        case EXOR: case EOR: case ELAND: case ELOR: case EASS: case EMULASS: case EDIVASS: case EMODASS: case EADDASS:
+        case ESUBASS: case ESHLASS: case ESHRASS: case EANDASS: case EXORASS: case EORASS: case ECOMMA: case EPMODULO:
+        case EROTL: case EROTR: case EBCLR: case EBTST: case EBSET: case ENULLCHECK: case EMFPOINTER:
+            origin_walk(expr->data.diadic.left, parent, link, level + 1);
+            origin_walk(expr->data.diadic.right, parent, link, level + 1);
+            return;
+        case ECOND:
+            origin_walk(expr->data.cond.cond, parent, link, level + 1);
+            origin_walk(expr->data.cond.expr1, parent, link, level + 1);
+            origin_walk(expr->data.cond.expr2, parent, link, level + 1);
+            return;
+        case EFUNCCALL:
+        case EFUNCCALLP:
+            if (expr->data.funccall.funcref != NULL && expr->data.funccall.funcref->type == EOBJREF)
+                origin_add(expr->data.funccall.funcref, parent, link);
+            else
+                origin_walk(expr->data.funccall.funcref, parent, link, level + 1);
+            for (arg = expr->data.funccall.args; arg != NULL; arg = arg->next)
+                origin_walk(arg->node, parent, link, level + 1);
+            return;
+        default:
+            return;
+    }
+}
+
+static void print_chain(ENode *funcref)
+{
+    int path[32];
+    int count = 0;
+    int entry = origin_find(funcref);
+
+    while (entry >= 0 && count < 32) {
+        path[count++] = entry;
+        entry = origins[entry].parent;
+    }
+    while (count-- > 0)
+        OracleTrace_Printf("%s%s", origins[path[count]].link, count > 0 ? "|" : "");
+}
+
+Statement *generate_inline_statements(Object *function, Statement *tail, CInlineInfo *args, ENode *result,
+                                      CLabel *returnLabel, Object *returnObject, UInt8 appendStatement)
+{
+    int parent = result != NULL ? origin_find(result->data.funccall.funcref) : -1;
+    const char *link = link_name(function);
+    Statement *last = generate_inline_statements__retail(function, tail, args, result, returnLabel, returnObject,
+                                                         appendStatement);
+    Statement *statement;
+
+    for (statement = tail; statement != NULL; statement = statement->next) {
+        switch (statement->type) {
+            case ST_EXPRESSION:
+            case ST_SWITCH:
+            case ST_IFGOTO:
+            case ST_IFNGOTO:
+            case ST_RETURN:
+            case ST_GOTOEXPR:
+                origin_walk(statement->expr, parent, link, 0);
+                break;
+        }
+        if (statement == last)
+            break;
+    }
+    return last;
+}
+
+static Statement *inline_current;
+
+Statement *inline_statement(Statement *statement)
+{
+    Statement *saved = inline_current;
+    Statement *result;
+
+    inline_current = statement;
+    result = inline_statement__retail(statement);
+    inline_current = saved;
+    return result;
+}
+
+static int inline_line(void)
+{
+    return inline_current != NULL ? (int)inline_current->sourceoffset : -1;
+}
+
+Boolean can_inline(ENode *node)
+{
+    Boolean result;
+    Object *function = node->data.objref;
+    CInlineInfo *info;
+
+    if (function->datatype == DALIAS)
+        function = function->u.alias.object;
+    info = NULL;
+    if (function->type != NULL && function->type->type == TYPEFUNC &&
+        ((function->qual & Q_INLINE) || (TYPE_METHOD(function->type)->flags & FUNC_IS_CTOR)) &&
+        (function->datatype == DFUNC || (function->datatype == DVFUNC && (node->flags & ENODE_FLAG_80))))
+        info = (CInlineInfo *)function->u.func.u;
+    result = can_inline__retail(node);
+    OracleTrace_Printf("inl.can function=%s result=%d depth=%d inline_bit=%d always=%d auto=0 limit=%d body=%d "
+                       "nstmts=%d line=%d link=", callee_name(function), (int)result, (int)data_00582468,
+                       (int)((function->qual & Q_INLINE) != 0), (int)copts.alwaysinline, (int)copts.inlineLimit,
+                       info != NULL, info != NULL ? (int)info->nstmts : -1, inline_line());
+    OracleTrace_Printf("%s chain=", link_name(function));
+    print_chain(node);
+    OracleTrace_Printf("\n");
+    return result;
+}
+
+ENode *inline_call_expression(ENode *expr)
+{
+    Object *function = expr->data.monadic->data.objref;
+    CInlineInfo *info = NULL;
+    ENode *result;
+    int parent;
+
+    if (function != NULL && function->datatype == DALIAS)
+        function = function->u.alias.object;
+    if (function != NULL && (function->datatype == DFUNC || function->datatype == DVFUNC) &&
+        (unsigned long)function->u.func.u >= 0x10000)
+        info = (CInlineInfo *)function->u.func.u;
+    OracleTrace_Printf("inl.begin function=%s depth=%d body=%d kind=%d line=%d link=", callee_name(function),
+                       (int)data_00582468, info != NULL, info != NULL ? (int)info->kind : -1, inline_line());
+    OracleTrace_Printf("%s\n", function != NULL ? link_name(function) : "?");
+    parent = origin_find(expr->data.funccall.funcref);
+    result = inline_call_expression__retail(expr);
+    OracleTrace_Printf("inl.end function=%s expanded=%d\n", callee_name(function), result != expr);
+    if (result != expr && function != NULL)
+        origin_walk(result, parent, link_name(function), 0);
+    return result;
 }
 
 #endif

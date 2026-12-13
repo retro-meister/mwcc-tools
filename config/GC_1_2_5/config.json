@@ -9,7 +9,8 @@
     ],
     "globals": [
       "_temporary_objects",
-      "_data_00581b80"
+      "_data_00581b80",
+      "_data_00582468"
     ],
     "hooks": [
       "_Coloring_AllocateRegisters",
@@ -18,7 +19,11 @@
       "_StackFrameEABI_FinalizeLayout",
       "_schedule_block",
       "_select_ready_coloring_node",
-      "_PCode_AppendInstruction"
+      "_PCode_AppendInstruction",
+      "_can_inline",
+      "_inline_call_expression",
+      "_generate_inline_statements",
+      "_inline_statement"
     ],
     "units": []
   }
