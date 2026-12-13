@@ -6,7 +6,8 @@ mod object;
 mod patch;
 pub use object::{BuildSection, Builder, Object, ObjectSection, ObjectSymbol};
 pub use patch::{
-    SymbolEdit, defined_symbols, edit_symbols, hook_symbols, section_sizes, undefine_symbols,
+    SymbolEdit, defined_symbols, edit_symbols, globalize_symbols, hook_symbols, section_sizes,
+    static_symbols, undefine_symbols,
 };
 /// Storage class of an external symbol.
 pub const EXTERNAL: u8 = 2;

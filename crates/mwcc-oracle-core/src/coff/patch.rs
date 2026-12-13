@@ -23,6 +23,32 @@ pub fn defined_symbols(data: &[u8]) -> Result<BTreeSet<String>> {
         .map(|s| s.name)
         .collect())
 }
+pub fn static_symbols(data: &[u8]) -> Result<BTreeSet<String>> {
+    Ok(Object::parse(data)?
+        .symbols
+        .into_values()
+        .filter(|s| s.section > 0 && s.storage == 3 && !s.name.starts_with('.'))
+        .map(|s| s.name)
+        .collect())
+}
+pub fn globalize_symbols(data: &[u8], names: &BTreeSet<String>) -> Result<Vec<u8>> {
+    let object = Object::parse(data)?;
+    let mut edit = SymbolEdit::default();
+    for (&index, symbol) in &object.symbols {
+        if names.contains(&symbol.name)
+            && symbol.section > 0
+            && symbol.storage == 3
+            && !symbol.name.starts_with('.')
+        {
+            edit.storage.insert(index, 2);
+        }
+    }
+    ensure!(
+        !edit.storage.is_empty(),
+        "object defines none of the requested static symbols"
+    );
+    edit_symbols(data, &edit)
+}
 pub fn undefine_symbols(data: &[u8], names: &BTreeSet<String>) -> Result<Vec<u8>> {
     let object = Object::parse(data)?;
     let mut out = data.to_vec();

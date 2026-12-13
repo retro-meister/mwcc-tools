@@ -230,6 +230,9 @@ pub fn run(command: &str, args: &[String]) -> Result<()> {
             );
             ensure!(producer.is_none() || oracle, "--producer requires --oracle");
             let tools = std::env::current_exe()?.to_string_lossy().into_owned();
+            let rust_hooks = producer.unwrap_or_else(|| {
+                oracle && build_config::default_producer(&root, &version).as_deref() != Some("c")
+            });
             build_config::run(
                 &root,
                 &Request {
@@ -237,7 +240,7 @@ pub fn run(command: &str, args: &[String]) -> Result<()> {
                     mode,
                     split_only,
                     oracle,
-                    rust_hooks: producer.unwrap_or(oracle),
+                    rust_hooks,
                     tools,
                     platform: Platform::current(),
                 },

@@ -443,6 +443,43 @@ pub fn run(request: &Request) -> Result<Report> {
                 }
             }
         }
+        let globals: Vec<&str> = config["oracle"]["globals"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        for symbol in globals {
+            let mut held = vec![];
+            for path in &inputs {
+                if path.ends_with(".obj")
+                    && !path.replace('\\', "/").contains("/oracle/compiled/")
+                    && coff::static_symbols(&fs::read(request.root.join(path))?)?.contains(symbol)
+                {
+                    held.push(path.clone());
+                }
+            }
+            let data = if held.is_empty() {
+                let (path, data) = define_static(&request.root, version, build, &inputs, symbol)?;
+                held.push(path);
+                data
+            } else {
+                ensure!(
+                    held.len() == 1,
+                    "oracle global {symbol}: defined static by {} objects",
+                    held.len()
+                );
+                let names = BTreeSet::from([symbol.to_owned()]);
+                coff::globalize_symbols(&fs::read(request.root.join(&held[0]))?, &names)?
+            };
+            let patched = format!("build/{version}/oracle/hooked/{}", basename(&held[0]));
+            write(&request.root, &patched, &data)?;
+            for input in &mut inputs {
+                if *input == held[0] {
+                    *input = patched.clone();
+                }
+            }
+        }
         for symbol in hooks {
             let mut held = vec![];
             for path in &inputs {
@@ -680,4 +717,62 @@ pub fn run(request: &Request) -> Result<Report> {
         messages,
         linked_from_source: built,
     })
+}
+
+/// The split object of ROOT's VERSION that holds SYMBOL (a static of `symbols.txt` the split left without a symbol of
+/// its own, referred to through its section), among INPUTS, with SYMBOL defined in it as an external symbol.
+fn define_static(
+    root: &Path,
+    version: &str,
+    build: &str,
+    inputs: &[String],
+    symbol: &str,
+) -> Result<(String, Vec<u8>)> {
+    let symbols = crate::executable::retail_symbols(root, &version)?;
+    let entry = symbols
+        .iter()
+        .find(|s| s.name == symbol)
+        .with_context(|| format!("oracle global {symbol}: not in symbols.txt"))?;
+    let splits = crate::executable::read_splits(&fs::read_to_string(
+        root.join(format!("config/{version}/splits.txt")),
+    )?)?;
+    let (unit, range) = splits
+        .units
+        .iter()
+        .flat_map(|u| u.ranges.iter().map(move |r| (u, r)))
+        .find(|(_, r)| r.section == entry.section && (r.start..r.end).contains(&entry.address))
+        .with_context(|| format!("oracle global {symbol}: in no unit of splits.txt"))?;
+    let split = format!("{build}/obj/{}.obj", unit.name);
+    let hooked = format!("build/{version}/oracle/hooked/{}", basename(&split));
+    let path = inputs
+        .iter()
+        .find(|p| **p == split || **p == hooked)
+        .with_context(|| format!("oracle global {symbol}: {split} is not linked"))?
+        .clone();
+    let data = fs::read(root.join(&path))?;
+    let object = coff::Object::parse(&data)?;
+    let sections: Vec<_> = object
+        .sections
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| s.name == range.section)
+        .collect();
+    ensure!(
+        sections.len() == 1,
+        "oracle global {symbol}: {} has {} {} sections",
+        path,
+        sections.len(),
+        range.section
+    );
+    let edit = coff::SymbolEdit {
+        added: vec![(
+            symbol.to_owned(),
+            entry.address - range.start,
+            i16::try_from(sections[0].0 + 1)?,
+            0,
+            coff::EXTERNAL,
+        )],
+        ..Default::default()
+    };
+    Ok((path, coff::edit_symbols(&data, &edit)?))
 }

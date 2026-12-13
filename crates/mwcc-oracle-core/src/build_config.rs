@@ -1064,6 +1064,13 @@ pub fn generate(root: &Path, request: &Request) -> Result<Generation> {
         link_inputs,
     })
 }
+/// The hook producer `config/VERSION/config.json` asks for (`oracle.producer`), if any.
+pub fn default_producer(root: &Path, version: &str) -> Option<String> {
+    let config: Value =
+        serde_json::from_slice(&fs::read(root.join(format!("config/{version}/config.json"))).ok()?).ok()?;
+    config["oracle"]["producer"].as_str().map(str::to_owned)
+}
+
 pub fn run(root: &Path, request: &Request) -> Result<Generation> {
     let generated = generate(root, request)?;
     compare::write_text(root, "build.ninja", &generated.ninja)?;
